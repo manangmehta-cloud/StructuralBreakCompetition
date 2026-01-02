@@ -1,0 +1,13 @@
+pandas
+scipy
+fastparquet
+joblib
+numpy
+scikit-learn>=1.0
+PyWavelets>=1.4.0
+xgboost
+lightgbm
+catboost
+pyarrow
+torch
+optuna

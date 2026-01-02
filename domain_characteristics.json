@@ -1,0 +1,18 @@
+{
+  "total_series": 10001,
+  "stationary_pct": 99.9900009999,
+  "avg_kurtosis": 17.441880573905184,
+  "avg_autocorr": 0.011040706629475377,
+  "avg_cv": 674.4179750186912,
+  "overall_accuracy": 58.98410158984102,
+  "fp_rate": 26.55734426557344,
+  "fn_rate": 14.458554144585541,
+  "accuracy_by_stationarity": {
+    "stationary": 58.989999999999995,
+    "non_stationary": 0.0
+  },
+  "domain_classification": "Financial/Economic",
+  "recommendations": [
+    "Use robust statistics for heavy-tailed series"
+  ]
+}
