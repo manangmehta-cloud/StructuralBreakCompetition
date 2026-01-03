@@ -665,10 +665,10 @@ class Attention(nn.Module):
         return context
 
 class SiameseGRU(nn.Module):
-    def __init__(self, input_dim=1, hidden_dim=64, dropout=0.3):
+    def __init__(self, input_dim=1, hidden_dim=64, num_layers=2, dropout=0.3):
         super(SiameseGRU, self).__init__()
         self.encoder = nn.GRU(input_dim, hidden_dim, batch_first=True, 
-                              bidirectional=True, num_layers=2, dropout=dropout)
+                              bidirectional=True, num_layers=num_layers, dropout=dropout)
         self.attention = Attention(hidden_dim * 2) 
         self.ln = nn.LayerNorm(hidden_dim * 2)
         self.fc = nn.Sequential(
@@ -774,14 +774,15 @@ class SiameseGRU(nn.Module):
         ds = TimeSeriesPairDataset(X_test, y_df=None, max_len=100)
         loader = DataLoader(ds, batch_size=256, shuffle=False)
         
-        for fold in range(5):
+        for fold in range(10):
             try:
                 dl_path = os.path.join(model_directory_path, f'dl_fold_{fold}.pth')
                 if not os.path.exists(dl_path):
                     dl_path = os.path.join(model_directory_path, 'model', f'dl_fold_{fold}.pth')
                 
                 if os.path.exists(dl_path):
-                    model = SiameseGRU(input_dim=1, hidden_dim=64, dropout=0.3)
+                    # Use best hyperparameters from Optuna (Hidden=128, Layers=1)
+                    model = SiameseGRU(input_dim=1, hidden_dim=128, num_layers=1, dropout=0.35)
                     model.load_state_dict(torch.load(dl_path, map_location=device, weights_only=True))
                     model.to(device)
                     model.eval()

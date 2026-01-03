@@ -55,11 +55,11 @@ class Attention(nn.Module):
         attn_weights = torch.softmax(self.attn(encoder_outputs), dim=1)
         return torch.sum(attn_weights * encoder_outputs, dim=1)
 
-class SiameseGRU(nn.Module):
-    def __init__(self, input_dim=1, hidden_dim=64, dropout=0.3):
-        super().__init__()
-        self.encoder = nn.GRU(input_dim, hidden_dim, batch_first=True, 
-                              bidirectional=True, num_layers=2, dropout=dropout)
+    class SiameseGRU(nn.Module):
+        def __init__(self, input_dim=1, hidden_dim=64, num_layers=2, dropout=0.3):
+            super().__init__()
+            self.encoder = nn.GRU(input_dim, hidden_dim, batch_first=True, 
+                                  bidirectional=True, num_layers=num_layers, dropout=dropout)
         self.attention = Attention(hidden_dim * 2)
         self.ln = nn.LayerNorm(hidden_dim * 2)
         self.fc = nn.Sequential(
@@ -192,10 +192,11 @@ print(f"X_train: {X_train.shape}, X_test: {X_test.shape}")
     loader = DataLoader(ds, batch_size=256, shuffle=False)
     
     gru_preds_all = []
-    for fold in range(5):  # 5 folds
+    for fold in range(10):  # 10 folds
         dl_path = get_path(f'dl_fold_{fold}.pth')
         if dl_path:
-            model = SiameseGRU()
+            # Use best hyperparameters from Optuna (Hidden=128, Layers=1)
+            model = SiameseGRU(hidden_dim=128, num_layers=1, dropout=0.35)
             model.load_state_dict(torch.load(dl_path, map_location=device, weights_only=True))
             model.eval()
             fold_preds = []

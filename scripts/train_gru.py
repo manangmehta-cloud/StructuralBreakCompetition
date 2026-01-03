@@ -3,11 +3,12 @@
 
 Key fixes from original code:
 - Proper 10-fold stratified CV at ID level (matching GBDT)
-- AUC metric (not accuracy)
+- AUC metric with scheduler mode='max'
 - Early stopping with best model checkpointing
 - Saves 10 models as dl_fold_{fold}.pth
-- True OOF predictions per fold
+- Saves OOF predictions to gru_oof_predictions.csv
 - BCE loss (removed questionable AUC loss)
+- Strict label checking (no silent 0)
 """
 import os
 import sys
@@ -39,12 +40,12 @@ class Attention(nn.Module):
 
 
 class SiameseGRU(nn.Module):
-    def __init__(self, input_dim=1, hidden_dim=64, dropout=0.3):
+    def __init__(self, input_dim=1, hidden_dim=64, num_layers=2, dropout=0.3):
         super().__init__()
         self.encoder = nn.GRU(
             input_dim, hidden_dim, 
             batch_first=True, bidirectional=True, 
-            num_layers=2, dropout=dropout
+            num_layers=num_layers, dropout=dropout
         )
         self.attention = Attention(hidden_dim * 2)
         self.ln = nn.LayerNorm(hidden_dim * 2)
@@ -90,6 +91,9 @@ class TimeSeriesPairDataset(Dataset):
         self.y_labels = []
         self.valid_ids = []
         
+        skipped_no_label = 0
+        skipped_no_data = 0
+        
         for uid in self.ids:
             try:
                 group = grouper.get_group(uid)
@@ -97,6 +101,7 @@ class TimeSeriesPairDataset(Dataset):
                 v1 = group.loc[group['period'] == 1, 'value'].values
                 
                 if len(v0) == 0 or len(v1) == 0:
+                    skipped_no_data += 1
                     continue
                 
                 # Joint standardization
@@ -110,20 +115,29 @@ class TimeSeriesPairDataset(Dataset):
                 
                 self.X_pairs.append(np.stack([s0, s1]))
                 
-                # Get label
-                if uid in y_df.index:
-                    label = y_df.loc[uid, 'structural_breakpoint'] if 'structural_breakpoint' in y_df.columns else y_df.loc[uid].iloc[0]
+                # Strict label check
+                if uid not in y_df.index:
+                    skipped_no_label += 1
+                    continue
+                
+                if 'structural_breakpoint' in y_df.columns:
+                    label = y_df.loc[uid, 'structural_breakpoint']
                 else:
-                    label = 0
+                    label = y_df.loc[uid].iloc[0]
+                    
                 self.y_labels.append(float(label))
                 self.valid_ids.append(uid)
                 
             except Exception as e:
+                skipped_no_data += 1
                 continue
         
         self.X_pairs = torch.tensor(np.array(self.X_pairs, dtype=np.float32))
         self.y_labels = torch.tensor(np.array(self.y_labels, dtype=np.float32))
         self.valid_ids = np.array(self.valid_ids)
+        
+        if skipped_no_label > 0:
+            print(f"  Warning: Skipped {skipped_no_label} IDs due to missing labels")
     
     def _pad(self, seq, is_pre):
         if len(seq) > self.max_len:
@@ -187,7 +201,7 @@ def evaluate(model, loader):
 # MAIN TRAINING FUNCTION
 # ============================================================
 
-def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.001, patience=10):
+def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, num_layers=2, dropout=0.3, lr=0.001, patience=10):
     """
     Train GRU ensemble with proper 10-fold stratified CV.
     
@@ -200,6 +214,7 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     data_dir = os.path.join(base_dir, "data")
     model_dir = os.path.join(base_dir, "submission")
+    os.makedirs(model_dir, exist_ok=True)
     
     # Load data (NO index=False!)
     X_train = pd.read_parquet(os.path.join(data_dir, "X_train.parquet"), engine='fastparquet')
@@ -216,7 +231,9 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
     # Stratified K-Fold at ID level
     kf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=42)
     
-    oof_preds = np.full(len(unique_ids), np.nan)  # OOF predictions
+    oof_predictions = []
+    oof_ids = []
+    oof_targets = []
     fold_aucs = []
     
     for fold, (train_idx, val_idx) in enumerate(kf.split(unique_ids, id_labels)):
@@ -226,9 +243,14 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
         train_ids = unique_ids[train_idx]
         val_ids = unique_ids[val_idx]
         
-        # Filter data by IDs
-        X_train_fold = X_train[X_train['id'].isin(train_ids)]
-        X_val_fold = X_train[X_train['id'].isin(val_ids)]
+        # Filter data by IDs (check column vs index)
+        if 'id' in X_train.columns:
+            X_train_fold = X_train[X_train['id'].isin(train_ids)]
+            X_val_fold = X_train[X_train['id'].isin(val_ids)]
+        else:
+            X_train_fold = X_train[X_train.index.get_level_values('id').isin(train_ids)]
+            X_val_fold = X_train[X_train.index.get_level_values('id').isin(val_ids)]
+            
         y_train_fold = y_train.loc[train_ids]
         y_val_fold = y_train.loc[val_ids]
         
@@ -242,10 +264,12 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
         val_loader = DataLoader(val_ds, batch_size=64, shuffle=False)
         
         # Initialize model
-        model = SiameseGRU(hidden_dim=hidden_dim, dropout=dropout).to(device)
+        model = SiameseGRU(input_dim=1, hidden_dim=hidden_dim, num_layers=num_layers, dropout=dropout).to(device)
         optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
         criterion = nn.BCELoss()
-        scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=5, factor=0.5)
+        
+        # Fix: mode='max' for AUC
+        scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', patience=5, factor=0.5)
         
         # Training with early stopping
         best_auc = 0
@@ -272,6 +296,11 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
                 print(f"  Early stopping at epoch {epoch+1}")
                 break
         
+        # Safety check if model never improved
+        if best_state is None:
+             print("  WARNING: Model never improved. Using final state.")
+             best_state = model.state_dict()
+        
         # Load best model and save
         model.load_state_dict(best_state)
         save_path = os.path.join(model_dir, f'dl_fold_{fold}.pth')
@@ -280,27 +309,45 @@ def train_gru_ensemble(n_folds=10, epochs=30, hidden_dim=64, dropout=0.3, lr=0.0
         # Get OOF predictions for this fold's validation set
         _, val_preds = evaluate(model, val_loader)
         
-        # Map predictions back to original indices
-        for i, uid in enumerate(val_ds.valid_ids):
-            uid_idx = np.where(unique_ids == uid)[0]
-            if len(uid_idx) > 0:
-                oof_preds[uid_idx[0]] = val_preds[i]
+        oof_predictions.append(val_preds)
+        oof_ids.append(val_ds.valid_ids)
+        oof_targets.append(val_ds.y_labels.cpu().numpy())
         
         fold_aucs.append(best_auc)
         print(f"  Fold {fold+1} Best AUC: {best_auc:.4f}")
     
+    # Combine OOF predictions
+    all_oof_ids = np.concatenate(oof_ids)
+    all_oof_preds = np.concatenate(oof_predictions)
+    all_oof_targets = np.concatenate(oof_targets)
+    
     # Compute overall OOF AUC
-    valid_mask = ~np.isnan(oof_preds)
-    overall_auc = roc_auc_score(id_labels[valid_mask], oof_preds[valid_mask])
+    overall_auc = roc_auc_score(all_oof_targets, all_oof_preds)
+    
+    # Save OOF predictions to CSV
+    oof_df = pd.DataFrame({
+        'id': all_oof_ids,
+        'gru_oof_pred': all_oof_preds,
+        'target': all_oof_targets
+    })
+    oof_save_path = os.path.join(model_dir, 'gru_oof_predictions.csv')
+    oof_df.to_csv(oof_save_path, index=False)
     
     print(f"\n=== GRU Results ===")
     print(f"Fold AUCs: {[f'{a:.4f}' for a in fold_aucs]}")
     print(f"Mean Fold AUC: {np.mean(fold_aucs):.4f}")
     print(f"Overall OOF AUC: {overall_auc:.4f}")
-    print(f"Valid predictions: {valid_mask.sum()}/{len(valid_mask)}")
+    print(f"Saved OOF predictions to {oof_save_path}")
     
     return overall_auc
 
 
 if __name__ == "__main__":
-    train_gru_ensemble(n_folds=10, epochs=30, patience=10)
+    # Optimized hyperparameters
+    train_gru_ensemble(n_folds=10, 
+                       epochs=30, 
+                       hidden_dim=128, 
+                       num_layers=1, 
+                       dropout=0.35, 
+                       lr=0.001, 
+                       patience=10)

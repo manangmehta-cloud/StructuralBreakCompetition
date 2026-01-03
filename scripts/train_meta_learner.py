@@ -198,39 +198,61 @@ def train_meta_learner():
     ds = TimeSeriesPairDataset(X_train, max_len=100)
     loader = DataLoader(ds, batch_size=256, shuffle=False)
     
-    gru_preds_all = []
-    # Dynamic fold loading: check for up to 10 folds
-    found_folds = 0
-    for fold in range(10):  
-        dl_path = os.path.join(model_dir, f'dl_fold_{fold}.pth')
-        if os.path.exists(dl_path):
-            model = SiameseGRU()
-            try:
-                state_dict = torch.load(dl_path, map_location=device, weights_only=True)
-                model.load_state_dict(state_dict)
-                model.eval()
-            except Exception as e:
-                print(f"  GRU Fold {fold}: Failed to load ({e}). Skipping.")
-                continue
-            fold_preds = []
-            with torch.no_grad():
-                for x0, x1 in loader:
-                    out = model(x0, x1)
-                    if out.dim() == 0: out = out.unsqueeze(0)
-                    fold_preds.append(out.numpy())
-            gru_preds_all.append(np.concatenate(fold_preds))
-            found_folds += 1
-            print(f"  GRU Fold {fold}: loaded")
-    
-    if found_folds == 0:
-        print("  WARNING: No GRU models found. Using neutral predictions (0.5).")
-        gru_avg = np.full(len(ds), 0.5)
+    # Try to load pre-computed OOF predictions first
+    oof_csv_path = os.path.join(model_dir, 'gru_oof_predictions.csv')
+    if os.path.exists(oof_csv_path):
+         print(f"  Loading pre-computed GRU OOF predictions from {oof_csv_path}")
+         gru_oof_df = pd.read_csv(oof_csv_path)
+         
+         # Handle both column 'id' and potential index issues
+         if 'id' in gru_oof_df.columns:
+             gru_series = gru_oof_df.set_index('id')['gru_oof_pred']
+         else:
+             gru_series = gru_oof_df['gru_oof_pred']
+             
+         gru_oof = gru_series.reindex(common_ids, fill_value=0.5).values
+         # Use provided targets to check AUC (sanity check)
+         if 'target' in gru_oof_df.columns:
+             check_auc = roc_auc_score(gru_oof_df['target'], gru_oof_df['gru_oof_pred'])
+             print(f"  GRU OOF (File Check) AUC: {check_auc:.4f}")
+         
+         print(f"  GRU OOF (Aligned) AUC: {roc_auc_score(y, gru_oof):.4f}")
+         
     else:
-        print(f"  Found {found_folds} GRU models.")
-        gru_avg = np.mean(gru_preds_all, axis=0)
-    gru_series = pd.Series(gru_avg, index=ds.valid_ids)
-    gru_oof = gru_series.reindex(common_ids, fill_value=0.5).values
-    print(f"  GRU OOF AUC: {roc_auc_score(y, gru_oof):.4f}")
+        print("  WARNING: using potentially LEAKY averaging of loaded models (no OOF CSV found)")
+        gru_preds_all = []
+        # Dynamic fold loading: check for up to 10 folds
+        found_folds = 0
+        for fold in range(10):  
+            dl_path = os.path.join(model_dir, f'dl_fold_{fold}.pth')
+            if os.path.exists(dl_path):
+                model = SiameseGRU()
+                try:
+                    state_dict = torch.load(dl_path, map_location=device, weights_only=True)
+                    model.load_state_dict(state_dict)
+                    model.eval()
+                except Exception as e:
+                    print(f"  GRU Fold {fold}: Failed to load ({e}). Skipping.")
+                    continue
+                fold_preds = []
+                with torch.no_grad():
+                    for x0, x1 in loader:
+                        out = model(x0, x1)
+                        if out.dim() == 0: out = out.unsqueeze(0)
+                        fold_preds.append(out.numpy())
+                gru_preds_all.append(np.concatenate(fold_preds))
+                found_folds += 1
+                print(f"  GRU Fold {fold}: loaded")
+        
+        if found_folds == 0:
+            print("  WARNING: No GRU models found. Using neutral predictions (0.5).")
+            gru_avg = np.full(len(ds), 0.5)
+        else:
+            print(f"  Found {found_folds} GRU models.")
+            gru_avg = np.mean(gru_preds_all, axis=0)
+        gru_series = pd.Series(gru_avg, index=ds.valid_ids)
+        gru_oof = gru_series.reindex(common_ids, fill_value=0.5).values
+        print(f"  GRU OOF AUC: {roc_auc_score(y, gru_oof):.4f}")
     
     # Also compute econometric as additional signal
     econ_score = (

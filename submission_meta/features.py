@@ -20,6 +20,7 @@ import scipy.stats
 from scipy.signal import periodogram
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
+import pywt
 
 # ============================================================
 # CROSS-SECTIONAL CONTAGION FEATURES (PC-Based)
@@ -632,6 +633,48 @@ def get_rms(x):
         return 0.0
     return np.sqrt(np.mean(x ** 2))
 
+def get_wavelet_features(x, wavelet='db4', level=2):
+    """
+    Compute wavelet energy and entropy at different scales.
+    Captures localized frequency changes (structural breaks).
+    Using fixed level=2 to ensure consistent feature names across all series.
+    """
+    if len(x) < 20:
+        return {}
+    
+    try:
+        # Decompose
+        # level=None automatically picks max level
+        coeffs = pywt.wavedec(x, wavelet, mode='per', level=level)
+        
+        features = {}
+        total_energy = 0
+        
+        # Approximation (Low freq) -> Coefficients[0]
+        # Details (High freq) -> Coefficients[1:]
+        
+        # Energy and Variance per level
+        for i, c in enumerate(coeffs):
+             # i=0 is Approx, i=1 is Detail Level n, i=2 is Detail Level n-1...
+             name = 'approx' if i == 0 else f'detail_d{len(coeffs)-i}'
+             
+             energy = np.sum(c**2)
+             var = np.var(c)
+             total_energy += energy
+             
+             features[f'wavelet_{name}_energy'] = energy
+             features[f'wavelet_{name}_var'] = var
+             features[f'wavelet_{name}_mean'] = np.mean(c)
+        
+        # Relative Energy (Energy Distribution) per level
+        if total_energy > 0:
+             for i, c in enumerate(coeffs):
+                 name = 'approx' if i == 0 else f'detail_d{len(coeffs)-i}'
+                 features[f'wavelet_{name}_energy_ratio'] = features[f'wavelet_{name}_energy'] / total_energy
+                 
+        return features
+    except:
+        return {}
 
 
 def extract_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -1011,11 +1054,32 @@ def extract_features(df: pd.DataFrame) -> pd.DataFrame:
         res['tail_dep_lower_diff'] = copula_feats['tail_dep_lower']
         res['rank_corr_avg_diff'] = copula_feats['rank_corr_diff']
 
+        # ============================================================
+        # NEW CATEGORY 25: Wavelet Features (PyWavelets)
+        # ============================================================
+        # Using db4 (Daubechies 4) which is good for detecting breaks
+        wav_0 = get_wavelet_features(v0, wavelet='db4')
+        wav_1 = get_wavelet_features(v1, wavelet='db4')
+        
+        # Calculate differences for each wavelet feature
+        for k in wav_0.keys():
+            if k in wav_1:
+                res[f'{k}_diff'] = wav_1[k] - wav_0[k]
+                res[f'{k}_ratio'] = wav_1[k] / (wav_0[k] + 1e-9)
+        
         return pd.Series(res)
 
     # Apply calculation
     distances = id_grouper.apply(calc_all_features)
-    features = features.join(distances)
+    
+    # Ensure distances is a DataFrame
+    if isinstance(distances, pd.Series):
+        distances = distances.to_frame()
+        
+    features = pd.concat([features, distances], axis=1)
+    
+    # Ensure all column names are strings to avoid sklearn/lightgbm errors
+    features.columns = features.columns.astype(str)
     
     return features
 
