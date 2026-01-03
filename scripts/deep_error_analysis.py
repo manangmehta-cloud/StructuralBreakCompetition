@@ -22,7 +22,7 @@ from scipy import stats
 base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(base_dir, 'submission'))
 
-from features import extract_features
+from features import extract_features_with_contagion as extract_features
 
 def adf_test(series):
     """Augmented Dickey-Fuller test for stationarity. Returns p-value."""

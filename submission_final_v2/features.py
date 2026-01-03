@@ -481,6 +481,65 @@ def get_copula_features(x1, x2):
         return {'kendall_tau': 0, 'spearman_rho': 0, 'tail_dep_upper': 0, 
                 'tail_dep_lower': 0, 'rank_corr_diff': 0}
 
+def get_wavelet_features(x, wavelet='db4'):
+    """
+    Wavelet decomposition features using PyWavelets.
+    Captures multi-scale structure changes.
+    
+    Args:
+        x: Time series array
+        wavelet: Wavelet type (default 'db4' - Daubechies 4)
+        
+    Returns:
+        Dictionary of wavelet features
+    """
+    if len(x) < 16:
+        return {
+            'wavelet_approx_energy': 0, 'wavelet_approx_var': 0, 'wavelet_approx_mean': 0,
+            'wavelet_detail_d2_energy': 0, 'wavelet_detail_d2_var': 0, 'wavelet_detail_d2_mean': 0,
+            'wavelet_detail_d1_energy': 0, 'wavelet_detail_d1_var': 0, 'wavelet_detail_d1_mean': 0,
+            'wavelet_approx_energy_ratio': 0, 'wavelet_detail_d2_energy_ratio': 0, 
+            'wavelet_detail_d1_energy_ratio': 0
+        }
+    
+    try:
+        # Perform 2-level wavelet decomposition
+        coeffs = pywt.wavedec(x, wavelet, level=2)
+        # coeffs = [cA2, cD2, cD1] (approximation level 2, detail level 2, detail level 1)
+        
+        cA2 = coeffs[0]  # Approximation (low frequency trend)
+        cD2 = coeffs[1]  # Detail level 2 (medium frequency)
+        cD1 = coeffs[2]  # Detail level 1 (high frequency)
+        
+        # Energy features
+        total_energy = np.sum(x ** 2) + 1e-9
+        approx_energy = np.sum(cA2 ** 2)
+        detail2_energy = np.sum(cD2 ** 2)
+        detail1_energy = np.sum(cD1 ** 2)
+        
+        return {
+            'wavelet_approx_energy': float(approx_energy),
+            'wavelet_approx_var': float(np.var(cA2)),
+            'wavelet_approx_mean': float(np.mean(cA2)),
+            'wavelet_detail_d2_energy': float(detail2_energy),
+            'wavelet_detail_d2_var': float(np.var(cD2)),
+            'wavelet_detail_d2_mean': float(np.mean(cD2)),
+            'wavelet_detail_d1_energy': float(detail1_energy),
+            'wavelet_detail_d1_var': float(np.var(cD1)),
+            'wavelet_detail_d1_mean': float(np.mean(cD1)),
+            'wavelet_approx_energy_ratio': float(approx_energy / total_energy),
+            'wavelet_detail_d2_energy_ratio': float(detail2_energy / total_energy),
+            'wavelet_detail_d1_energy_ratio': float(detail1_energy / total_energy)
+        }
+    except:
+        return {
+            'wavelet_approx_energy': 0, 'wavelet_approx_var': 0, 'wavelet_approx_mean': 0,
+            'wavelet_detail_d2_energy': 0, 'wavelet_detail_d2_var': 0, 'wavelet_detail_d2_mean': 0,
+            'wavelet_detail_d1_energy': 0, 'wavelet_detail_d1_var': 0, 'wavelet_detail_d1_mean': 0,
+            'wavelet_approx_energy_ratio': 0, 'wavelet_detail_d2_energy_ratio': 0, 
+            'wavelet_detail_d1_energy_ratio': 0
+        }
+
 # ============================================================
 # NEW FEATURES FROM JULIAN MUKAJ (6th Place, 89.47% AUC)
 # ============================================================
