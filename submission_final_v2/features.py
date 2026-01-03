@@ -1,4 +1,4 @@
-"""
+﻿"""
 Enhanced Feature Engineering for Structural Break Detection
 
 Literature-based features:
@@ -33,7 +33,7 @@ def get_pc_contagion_features(feature_matrix, raw_data=None, n_components=10):
     Strategy:
     1. Cluster series by characteristics (volatility, kurtosis, autocorrelation)
     2. Compute PC1-PC5 loadings for all series
-    3. Create cluster-conditional features (PC loading × is_high_break_cluster)
+    3. Create cluster-conditional features (PC loading ├ù is_high_break_cluster)
     
     This captures the finding that PC loading is more predictive for 
     financial-like (high-kurtosis) series.
@@ -127,7 +127,7 @@ def get_pc_contagion_features(feature_matrix, raw_data=None, n_components=10):
     result['is_financial_cluster'] = is_financial
     result['cluster_id'] = cluster_series
     
-    # Cluster-conditional PC features (PC loading × is_financial)
+    # Cluster-conditional PC features (PC loading ├ù is_financial)
     # These will be higher for financial series with high PC exposure
     for k in range(min(5, n_comp)):
         result[f'pc{k+1}_financial_loading'] = np.abs(loadings[:, k]) * is_financial
@@ -339,7 +339,7 @@ def get_evt_features(x):
         skew_x = scipy.stats.skew(x)
         
         # Approximate GEV shape from skewness (negative skew = negative shape = bounded upper tail)
-        # Shape parameter ξ ≈ 7.8590 * skewness^2 - 2.9554 * skewness (approximation)
+        # Shape parameter ╬╛ Γëê 7.8590 * skewness^2 - 2.9554 * skewness (approximation)
         gev_shape = 0.28 * skew_x  # Simplified approximation
         
         # Tail index (inverse of shape for heavy tails)
@@ -587,7 +587,7 @@ def get_trimmed_mean(x, trim_pct=0.1):
         return np.mean(x)
 
 def get_boundary_features(v0, v1, window=32):
-    """Features from the boundary transition zone (±32 frames around breakpoint)."""
+    """Features from the boundary transition zone (┬▒32 frames around breakpoint)."""
     if len(v0) < window or len(v1) < window:
         return {
             'boundary_mean_diff': 0.0,
