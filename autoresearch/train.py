@@ -117,6 +117,7 @@ LGB_PARAMS = {
     "reg_lambda":        1.0,
     "random_state":      42,
     "n_jobs":            -1,
+    "device_type": "gpu"
 }
 
 XGB_PARAMS = {
@@ -134,6 +135,8 @@ XGB_PARAMS = {
     "n_jobs":           -1,
     "tree_method":      "hist",
     "verbosity":        0,
+    "device":           "cuda"     # <--- Add this line!
+
 }
 
 CB_PARAMS = {
@@ -141,13 +144,12 @@ CB_PARAMS = {
     "learning_rate":    0.01,
     "depth":            6,
     "l2_leaf_reg":      3.0,
-    "subsample":        0.8,
     "colsample_bylevel": 0.8,
     "eval_metric":      "AUC",
     "random_seed":      42,
     "verbose":          0,
     "early_stopping_rounds": 50,
-    "task_type":        "CPU",
+    "task_type":        "GPU"
 }
 
 N_GBDT_FOLDS = 4  # OOF folds for meta-learner training
