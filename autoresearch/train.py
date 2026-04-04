@@ -144,7 +144,6 @@ CB_PARAMS = {
     "learning_rate":    0.01,
     "depth":            6,
     "l2_leaf_reg":      3.0,
-    "colsample_bylevel": 0.8,
     "eval_metric":      "AUC",
     "random_seed":      42,
     "verbose":          0,
